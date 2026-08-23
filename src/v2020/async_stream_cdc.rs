@@ -252,7 +252,32 @@ impl<R: AsyncRead + Unpin> AsyncStreamCDC<R> {
 #[cfg(test)]
 mod tests {
     use super::AsyncStreamCDC;
-    use crate::v2020::MASKS;
+    use crate::v2020::{FastCDC, MASKS};
+
+    #[test]
+    fn test_non_power_of_two_average_uses_the_same_masks_as_sync() {
+        // Front-end consistency assumption: identical parameters and
+        // normalization must select identical masks in FastCDC, StreamCDC, and
+        // AsyncStreamCDC. `src/v2020/mod.rs::logarithm2` rounds log2(12288) to
+        // 14, selecting Level1 (MaskS, MaskL) = (MASKS[15], MASKS[13]);
+        // `AsyncStreamCDC::with_level_and_seed` currently uses `usize::ilog2`,
+        // floors to 13, and actually selects (MASKS[14], MASKS[12]). This is a
+        // Rust front-end regression; the paper only uses power-of-two targets.
+        let source = [0u8; 65_536];
+        let sync = FastCDC::new(&source, 4096, 12_288, 65_536);
+        let asynchronous = AsyncStreamCDC::new(source.as_slice(), 4096, 12_288, 65_536);
+        let expected = (sync.mask_s, sync.mask_l);
+        let actual = (asynchronous.mask_s, asynchronous.mask_l);
+        assert_eq!(
+            expected,
+            (MASKS[15], MASKS[13]),
+            "test assumption failed: rounded log2(12288)=14 should select Level1 masks (MASKS[15], MASKS[13]); sync selected {expected:#x?}"
+        );
+        assert_eq!(
+            actual, expected,
+            "expected async masks to match rounded sync masks {expected:#x?}; actual floored async masks were {actual:#x?}"
+        );
+    }
 
     #[test]
     #[should_panic]
